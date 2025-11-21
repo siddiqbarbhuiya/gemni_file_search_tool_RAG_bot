@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini File Search Chatbot</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Use a nicer font -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <!-- Load Markdown library for displaying code blocks and formatting -->
+    <script src="https://cdn.jsdelivr.net/npm/marked@4.0.12/marked.min.js"></script>
+    <style>
+        .inter-font {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Custom loading animation for a smoother look */
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: .5; }
+        }
+        .dot {
+            animation: pulse 1.5s infinite ease-in-out;
+            border-radius: 9999px;
+            width: 8px;
+            height: 8px;
+            background-color: #4f46e5; /* indigo-600 */
+            display: inline-block;
+            margin: 0 1px;
+        }
+        .dot:nth-child(2) { animation-delay: 0.2s; }
+        .dot:nth-child(3) { animation-delay: 0.4s; }
+        /* Style for Markdown content, especially code blocks */
+        .markdown-content pre {
+            background-color: #334155; /* slate-700 */
+            color: #f8fafc; /* slate-50 */
+            padding: 1rem;
+            border-radius: 0.5rem;
+            overflow-x: auto;
+            margin-top: 0.5rem;
+            margin-bottom: 0.5rem;
+            font-size: 0.875rem;
+        }
+        .markdown-content code {
+            background-color: #e5e7eb; /* gray-200 */
+            color: #1f2937; /* gray-800 */
+            padding: 2px 4px;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen inter-font">
+
+    <div class="w-full max-w-3xl bg-white shadow-2xl rounded-2xl flex flex-col h-[90vh] overflow-hidden border border-gray-200">
+        <!-- Header with a slight gradient -->
+        <header class="bg-gradient-to-r from-indigo-600 to-purple-600 p-5 text-white text-center rounded-t-2xl shadow-lg">
+            <h1 class="text-3xl font-extrabold tracking-tight">Support Bot RAG Chat</h1>
+            <p class="text-sm opacity-90 mt-1">Grounding knowledge in your File Search Store.</p>
+        </header>
+
+        <!-- Chat Area -->
+        <main id="chat-window" class="flex-grow p-6 space-y-6 overflow-y-auto bg-white">
+            <div class="flex justify-start">
+                <div class="bg-indigo-100 text-indigo-800 p-4 rounded-xl rounded-tl-none max-w-lg shadow-lg">
+                    Welcome! Ask me any question about your documents. I'll use them to provide accurate answers.
+                </div>
+            </div>
+            <!-- Messages and loading indicator will be injected here -->
+        </main>
+
+        <!-- Input Area -->
+        <footer class="p-4 bg-gray-50 border-t border-gray-200">
+            <div class="flex space-x-4">
+                <input 
+                    id="user-input" 
+                    type="text" 
+                    placeholder="Ask a question about your market data or support files..."
+                    class="flex-grow p-4 border border-gray-300 rounded-xl focus:ring-indigo-500 focus:border-indigo-500 transition duration-200 text-gray-700 shadow-inner"
+                    onkeypress="if(event.key === 'Enter') sendMessage()"
+                >
+                <button 
+                    id="send-button"
+                    onclick="sendMessage()"
+                    class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl shadow-lg transition duration-200 ease-in-out transform hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
+                >
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                    </svg>
+                </button>
+            </div>
+            <p id="status-message" class="text-sm text-gray-500 mt-3 h-5 text-center"></p>
+        </footer>
+    </div>
+
+    <script>
+        const chatWindow = document.getElementById('chat-window');
+        const userInput = document.getElementById('user-input');
+        const sendButton = document.getElementById('send-button');
+        const statusMessage = document.getElementById('status-message');
+        const sessionId = crypto.randomUUID();
+        let loadingBubble = null;
+
+        /**
+         * Scrolls the chat window to the bottom.
+         */
+        function scrollToBottom() {
+            chatWindow.scrollTop = chatWindow.scrollHeight;
+        }
+
+        /**
+         * Creates a loading bubble while waiting for the bot response.
+         */
+        function showLoading() {
+            const container = document.createElement('div');
+            container.className = 'flex justify-start';
+            container.id = 'loading-bubble';
+
+            const bubble = document.createElement('div');
+            bubble.className = 'bg-gray-200 p-3 rounded-xl rounded-tl-none max-w-lg shadow-md';
+            bubble.innerHTML = `
+                <div class="flex items-center space-x-1">
+                    <span class="dot" style="animation-delay: 0s;"></span>
+                    <span class="dot" style="animation-delay: 0.2s;"></span>
+                    <span class="dot" style="animation-delay: 0.4s;"></span>
+                </div>
+            `;
+            container.appendChild(bubble);
+            chatWindow.appendChild(container);
+            loadingBubble = container;
+            scrollToBottom();
+        }
+
+        /**
+         * Removes the loading bubble.
+         */
+        function hideLoading() {
+            if (loadingBubble) {
+                loadingBubble.remove();
+                loadingBubble = null;
+            }
+        }
+
+        /**
+         * Adds a message bubble to the chat window, supporting Markdown rendering for the bot.
+         * @param {string} text - The message content (can contain Markdown).
+         * @param {boolean} isUser - True if the message is from the user.
+         */
+        function addMessage(text, isUser) {
+            const container = document.createElement('div');
+            container.className = `flex ${isUser ? 'justify-end' : 'justify-start'}`;
+
+            const bubble = document.createElement('div');
+            bubble.className = `p-4 rounded-xl shadow-lg break-words ${
+                isUser 
+                ? 'bg-indigo-600 text-white rounded-br-none max-w-sm' 
+                : 'bg-gray-50 text-gray-800 rounded-tl-none max-w-xl border border-gray-200'
+            }`;
+
+            if (isUser) {
+                bubble.textContent = text;
+            } else {
+                // Use the marked library to convert Markdown text to HTML
+                const htmlContent = marked.parse(text);
+                bubble.innerHTML = `<div class="markdown-content">${htmlContent}</div>`;
+            }
+            
+            container.appendChild(bubble);
+            chatWindow.appendChild(container);
+            scrollToBottom();
+        }
+
+        /**
+         * Handles sending the message to the backend.
+         */
+        async function sendMessage() {
+            const message = userInput.value.trim();
+            if (!message) return;
+
+            // 1. Display user message and clear input
+            addMessage(message, true);
+            userInput.value = '';
+            
+            // 2. Disable input and show loading status
+            sendButton.disabled = true;
+            userInput.disabled = true;
+            statusMessage.textContent = "Processing and grounding answer...";
+            showLoading(); // Show the new loading bubble
+            
+            try {
+                // 3. API Call
+                const response = await fetch('/chat', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ message: message, session_id: sessionId })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const data = await response.json();
+                
+                // 4. Display bot response
+                hideLoading();
+                addMessage(data.answer, false);
+
+            } catch (error) {
+                console.error('Fetch error:', error);
+                hideLoading();
+                addMessage("Sorry, I encountered an error. Failed to get a response from the RAG service.", false);
+            } finally {
+                // 5. Re-enable input and clear status
+                sendButton.disabled = false;
+                userInput.disabled = false;
+                statusMessage.textContent = "";
+                userInput.focus();
+            }
+        }
+
+        // Set focus on input when the page loads
+        window.onload = () => {
+            userInput.focus();
+        };
+    </script>
+</body>
+</html>
